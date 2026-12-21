@@ -4,13 +4,15 @@
 
 **Plataforma full stack de e-commerce com pagamentos, tempo real e IA — Java/Spring Boot + Next.js/TypeScript**
 
+[![CI](https://github.com/cauayoshito/Orderflow/actions/workflows/ci.yml/badge.svg)](https://github.com/cauayoshito/Orderflow/actions/workflows/ci.yml)
+
 ![Java 17](https://img.shields.io/badge/Java-17-orange?style=for-the-badge&logo=openjdk&logoColor=white)
 ![Spring Boot 3.2](https://img.shields.io/badge/Spring%20Boot-3.2-6DB33F?style=for-the-badge&logo=springboot&logoColor=white)
 ![Next.js 14](https://img.shields.io/badge/Next.js-14-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)
 ![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
 
 ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-15-4169E1?style=flat-square&logo=postgresql&logoColor=white)
-![Stripe](https://img.shields.io/badge/Stripe-Payments-635BFF?style=flat-square&logo=stripe&logoColor=white)
+![Stripe](https://img.shields.io/badge/Stripe-modo%20de%20teste-635BFF?style=flat-square&logo=stripe&logoColor=white)
 ![Python](https://img.shields.io/badge/Python-FastAPI-3776AB?style=flat-square&logo=python&logoColor=white)
 ![OrderFlow Intelligence](https://img.shields.io/badge/OrderFlow%20Intelligence-IA%20pr%C3%B3pria-10B981?style=flat-square)
 ![WebSocket](https://img.shields.io/badge/WebSocket-STOMP-010101?style=flat-square&logo=socketdotio&logoColor=white)
@@ -18,7 +20,7 @@
 ![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=flat-square&logo=docker&logoColor=white)
 ![Swagger](https://img.shields.io/badge/OpenAPI-Swagger-85EA2D?style=flat-square&logo=swagger&logoColor=black)
 
-*Catálogo, carrinho, checkout com Stripe, painel admin com dashboard, status de pedido em tempo real, e-mails transacionais e módulo de IA proprietária (OrderFlow Intelligence) — sem nenhuma API externa.*
+*Catálogo, carrinho, checkout com Stripe (modo de teste), painel admin com dashboard, status de pedido em tempo real, e-mails transacionais e módulo de IA proprietária (OrderFlow Intelligence) — sem nenhuma API externa.*
 
 [Como rodar](#-como-rodar) · [Arquitetura](#%EF%B8%8F-arquitetura) · [Destaques técnicos](#-destaques-técnicos) · [API](docs/API.md) · [Guia de uso](docs/USAGE.md)
 
@@ -28,7 +30,7 @@
 
 ## 💡 Sobre o projeto
 
-O **OrderFlow Commerce Cloud** é uma plataforma completa de pedidos para pequenos negócios, construída de ponta a ponta como projeto de portfólio: **API REST em Java/Spring Boot**, **frontend em Next.js/TypeScript**, uma **engine de IA proprietária em Python/FastAPI** (OrderFlow Intelligence) e integrações reais de mercado — **Stripe** (pagamentos), **Resend** (e-mails transacionais) e **WebSocket** (tempo real).
+O **OrderFlow Commerce Cloud** é uma plataforma completa de pedidos para pequenos negócios, construída de ponta a ponta como projeto de portfólio: **API REST em Java/Spring Boot**, **frontend em Next.js/TypeScript**, uma **engine de IA proprietária em Python/FastAPI** (OrderFlow Intelligence) e integrações com serviços de mercado — **Stripe** (pagamentos, configurado e testado apenas em **modo de teste**), **Resend** (e-mails transacionais) e **WebSocket** (tempo real).
 
 Tudo sobe com **um único comando** via Docker Compose, com seed automático de dados e usuário admin de demonstração.
 
@@ -40,13 +42,13 @@ O que este projeto demonstra na prática:
 |---|---|
 | **API REST bem estruturada** | Camadas claras (controller → service → repository), DTOs dedicados, validação com Bean Validation e tratamento global de erros (`GlobalExceptionHandler`) |
 | **Segurança** | Spring Security com **JWT + refresh token**, roles (`ADMIN`/`CUSTOMER`), filtro de autenticação customizado e CORS configurável |
-| **Pagamentos reais** | Fluxo **PaymentIntent + Stripe Elements**, com **webhook assinado** que reconcilia o pagamento e atualiza o pedido para `PAID`/`PAYMENT_FAILED` |
+| **Pagamentos (Stripe, modo de teste)** | Fluxo **PaymentIntent + Stripe Elements**, com **webhook assinado e idempotente** (id do evento gravado com restrição única na mesma transação da mudança de status) que atualiza o pedido para `PAID`/`PAYMENT_FAILED`, sem rebaixar um pedido já pago |
 | **Tempo real** | WebSocket **STOMP/SockJS** com broker de tópicos (`/topic/orders/{id}`); hook React `useOrderStatus` com reconexão automática |
 | **IA proprietária** | **OrderFlow Intelligence** — microsserviço Python/FastAPI que analisa os dados do próprio negócio (regras + estatística, **sem API externa**): produtos mais vendidos, ticket médio, detecção de queda de vendas, produtos sem giro, sugestão de reposição, horários de pico, clientes recorrentes e geração de descrição de produto. O backend faz proxy via `RestClient` |
 | **Regras de negócio** | Máquina de estados de pedido com transições válidas, controle de estoque na criação do pedido e dashboard de métricas agregadas |
-| **Testes automatizados** | Testes unitários e de integração (MockMvc + H2): pedidos, produtos, pagamentos e configuração de WebSocket |
+| **Testes automatizados** | Backend: testes unitários e de integração (MockMvc + H2) de pedidos, produtos, cupons, leads, pagamentos (incluindo idempotência do webhook) e configuração de WebSocket. Engine de IA: testes com pytest. Tudo roda no CI (GitHub Actions) |
 | **Frontend moderno** | Next.js 14 (App Router), TypeScript estrito, Tailwind CSS, Context API (auth e carrinho) e Route Handlers para e-mails server-side |
-| **DevOps / DX** | Docker Compose com healthcheck, multi-stage builds, OpenAPI/Swagger e **graceful degradation** (sem chave de Stripe/IA/Resend, o restante do app segue funcionando) |
+| **DevOps / DX** | CI no GitHub Actions (testes do backend e da engine, lint e build do frontend), Docker Compose com healthcheck, multi-stage builds, OpenAPI/Swagger e **graceful degradation** (sem chave de Stripe/IA/Resend, o restante do app segue funcionando) |
 | **Documentação** | README completo, [referência da API](docs/API.md) e [guia de uso passo a passo](docs/USAGE.md) |
 
 ## ✨ Funcionalidades
@@ -55,12 +57,13 @@ O que este projeto demonstra na prática:
 - Cadastro e login com JWT (+ refresh token)
 - Catálogo de produtos com controle de estoque
 - Carrinho persistido no navegador
-- Checkout com pagamento via Stripe
+- Checkout com pagamento via Stripe (modo de teste)
 - "Meus pedidos" com histórico e acompanhamento de status **ao vivo**
 
-**💳 Pagamentos (Stripe)**
+**💳 Pagamentos (Stripe, modo de teste)**
 - Checkout com PaymentIntent + Stripe Elements
 - Webhook com validação de assinatura que atualiza o pedido para `PAID` / `PAYMENT_FAILED`
+- Webhook idempotente: evento repetido responde 200 sem reprocessar; `payment_failed` atrasado não derruba pedido já `PAID`
 
 **⚡ Tempo real & notificações**
 - Status do pedido em tempo real via WebSocket (STOMP/SockJS), com reconexão automática
@@ -159,13 +162,22 @@ Contas de cliente podem ser criadas pela tela de cadastro.
 
 ```bash
 cd backend
-mvn test        # unitários + integração (MockMvc/H2): pedidos, produtos, pagamentos e WebSocket
+mvn test        # unitários + integração (MockMvc/H2): pedidos, produtos, cupons, leads, pagamentos/webhook e WebSocket
+```
+
+```bash
+cd ai-engine
+pip install -r requirements.txt
+python -m pytest
 ```
 
 ```bash
 cd frontend
+npm run lint    # ESLint (next/core-web-vitals)
 npm run build   # compila e valida os tipos (tsc strict)
 ```
+
+Os mesmos comandos rodam no CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) em todo pull request e push na `main`.
 
 ## ⚙️ Variáveis de ambiente
 
@@ -174,7 +186,7 @@ As integrações externas (Stripe, Resend) são **opcionais** e degradam gracios
 | Variável | Onde | Padrão | Descrição |
 |----------|------|--------|-----------|
 | `AI_ENGINE_URL` | backend | `http://localhost:8000` | URL da OrderFlow Intelligence (o backend faz proxy) |
-| `STRIPE_SECRET_KEY` | backend | — | Habilita pagamentos |
+| `STRIPE_SECRET_KEY` | backend | — | Habilita pagamentos (use uma chave `sk_test_...`) |
 | `STRIPE_WEBHOOK_SECRET` | backend | — | Valida a assinatura do webhook Stripe |
 | `STRIPE_PUBLISHABLE_KEY` | backend/frontend | — | Chave pública do Stripe |
 | `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY` | frontend | — | Chave pública do Stripe no bundle do navegador |
@@ -194,6 +206,9 @@ As integrações externas (Stripe, Resend) são **opcionais** e degradam gracios
 2. O frontend chama `POST /api/payment/create-intent { orderId }` e recebe o `clientSecret`.
 3. O `PaymentElement` confirma o pagamento; o Stripe redireciona para `/orders/confirmation`.
 4. O Stripe envia `payment_intent.succeeded` ao webhook, que valida a assinatura e marca o pedido como `PAID`.
+5. O id do evento (`evt_...`) é gravado em `processed_stripe_events` (restrição única) na mesma transação da mudança de status. Reentregas do mesmo evento respondem 200 sem reprocessar, e um `payment_intent.payment_failed` que chegue depois não altera um pedido que já está pago.
+
+> O projeto foi feito e testado apenas com chaves de **modo de teste** do Stripe; nenhum pagamento real é processado.
 
 Para testar localmente:
 
@@ -219,9 +234,12 @@ Use o cartão de teste `4242 4242 4242 4242`, qualquer data futura, CVC e CEP.
 ├── backend/        # API Spring Boot (entities, DTOs, services, controllers, security, IA)
 │   └── src/test/   # Testes unitários e de integração (MockMvc + H2)
 ├── frontend/       # App Next.js (catálogo, carrinho, checkout, pedidos, admin, e-mails)
+├── ai-engine/      # OrderFlow Intelligence (Python/FastAPI) + testes pytest
+├── .github/workflows/ci.yml  # CI: mvn test, pytest, lint e build do frontend
 ├── docs/
 │   ├── API.md      # Referência dos endpoints da API
-│   └── USAGE.md    # Guia de uso passo a passo (fluxos de cliente e admin)
+│   ├── USAGE.md    # Guia de uso passo a passo (fluxos de cliente e admin)
+│   └── ESTUDO.md   # Guia de estudo: fluxo do pedido, idempotência e perguntas de entrevista
 └── docker-compose.yml
 ```
 
@@ -229,11 +247,13 @@ Use o cartão de teste `4242 4242 4242 4242`, qualquer data futura, CVC e CEP.
 
 - 📘 [docs/USAGE.md](docs/USAGE.md) — guia de uso passo a passo (fluxos de cliente e admin)
 - 📗 [docs/API.md](docs/API.md) — referência dos endpoints da API
+- 📙 [docs/ESTUDO.md](docs/ESTUDO.md) — guia de estudo (fluxo do pedido, idempotência do webhook, perguntas de entrevista)
 - 🔎 Swagger UI: <http://localhost:8080/swagger-ui.html> (com o backend rodando)
 
 ## 🗺️ Roadmap
 
-- [ ] Deploy público (Render/Fly + Vercel) com CI/CD
+- [x] CI (GitHub Actions)
+- [ ] Deploy público (Render/Fly + Vercel) com deploy contínuo
 - [ ] Upload de imagens reais de produto
 - [ ] Paginação no catálogo e nos pedidos
 - [ ] Pagamento via Pix
