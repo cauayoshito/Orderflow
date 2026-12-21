@@ -120,10 +120,12 @@ export const api = {
   getProduct: (id: number) => request<Product>(`/api/customer/products/${id}`),
 
   // ----- Orders (customer) -----
-  createOrder: (customerId: number, items: { productId: number; quantity: number }[]) =>
+  // The order always belongs to the logged-in user: the backend takes the
+  // customer from the JWT, so no customer id is sent.
+  createOrder: (items: { productId: number; quantity: number }[]) =>
     request<Order>("/api/customer/orders", {
       method: "POST",
-      body: { customerId, items },
+      body: { items },
     }),
 
   myOrders: (customerId: number) =>

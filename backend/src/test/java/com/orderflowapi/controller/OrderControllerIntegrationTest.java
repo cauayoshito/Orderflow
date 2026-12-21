@@ -7,9 +7,11 @@ import com.orderflowapi.dto.OrderStatusUpdateRequest;
 import com.orderflowapi.entity.Customer;
 import com.orderflowapi.entity.OrderStatus;
 import com.orderflowapi.entity.Product;
+import com.orderflowapi.entity.User;
 import com.orderflowapi.repository.CustomerRepository;
 import com.orderflowapi.repository.OrderRepository;
 import com.orderflowapi.repository.ProductRepository;
+import com.orderflowapi.repository.UserRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -25,6 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.List;
 
 import static org.hamcrest.Matchers.*;
+import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -55,7 +58,13 @@ public class OrderControllerIntegrationTest {
     @Autowired
     private OrderRepository orderRepository;
 
+    @Autowired
+    private UserRepository userRepository;
+
+    /** Customer linked to the login "user" (the default {@code @WithMockUser} name). */
     private Customer customer;
+    /** A second customer, linked to the login "other", used for cross-customer access tests. */
+    private Customer otherCustomer;
     private Product product;
 
     @BeforeEach
@@ -63,6 +72,7 @@ public class OrderControllerIntegrationTest {
         // Clean repositories in case leftover data persists (transactional resets automatically but explicit is safe)
         orderRepository.deleteAll();
         productRepository.deleteAll();
+        userRepository.deleteAll();
         customerRepository.deleteAll();
 
         // Create a customer and a product for testing
@@ -72,6 +82,13 @@ public class OrderControllerIntegrationTest {
         customer.setPhone("123456789");
         customer.setAddress("123 Test Street");
         customer = customerRepository.save(customer);
+        linkLogin("user", customer);
+
+        otherCustomer = new Customer();
+        otherCustomer.setName("Other User");
+        otherCustomer.setEmail("other@example.com");
+        otherCustomer = customerRepository.save(otherCustomer);
+        linkLogin("other", otherCustomer);
 
         product = new Product();
         product.setName("Integration Product");
@@ -86,7 +103,7 @@ public class OrderControllerIntegrationTest {
     void createOrder_asClient_returnsCreatedOrder() throws Exception {
         // Arrange
         OrderItemRequest item = new OrderItemRequest(product.getId(), 3);
-        OrderRequest request = new OrderRequest(customer.getId(), List.of(item));
+        OrderRequest request = new OrderRequest(List.of(item));
         String json = objectMapper.writeValueAsString(request);
 
         // Act & Assert
@@ -106,7 +123,7 @@ public class OrderControllerIntegrationTest {
     void getOrderById_returnsOrder() throws Exception {
         // First create an order via service
         OrderItemRequest item = new OrderItemRequest(product.getId(), 1);
-        OrderRequest request = new OrderRequest(customer.getId(), List.of(item));
+        OrderRequest request = new OrderRequest(List.of(item));
         String json = objectMapper.writeValueAsString(request);
         MvcResult result = mockMvc.perform(post("/api/customer/orders")
                         .contentType(MediaType.APPLICATION_JSON)
@@ -132,7 +149,7 @@ public class OrderControllerIntegrationTest {
     void getOrdersByCustomer_returnsList() throws Exception {
         // Create two orders for the same customer
         OrderItemRequest item = new OrderItemRequest(product.getId(), 1);
-        OrderRequest request1 = new OrderRequest(customer.getId(), List.of(item));
+        OrderRequest request1 = new OrderRequest(List.of(item));
         String json1 = objectMapper.writeValueAsString(request1);
         mockMvc.perform(post("/api/customer/orders")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -140,7 +157,7 @@ public class OrderControllerIntegrationTest {
                 .andExpect(status().isCreated());
 
         OrderItemRequest item2 = new OrderItemRequest(product.getId(), 2);
-        OrderRequest request2 = new OrderRequest(customer.getId(), List.of(item2));
+        OrderRequest request2 = new OrderRequest(List.of(item2));
         String json2 = objectMapper.writeValueAsString(request2);
         mockMvc.perform(post("/api/customer/orders")
                 .contentType(MediaType.APPLICATION_JSON)
@@ -158,10 +175,10 @@ public class OrderControllerIntegrationTest {
     void updateOrderStatus_asAdmin_updatesStatus() throws Exception {
         // Create an order first (as admin or client; user role doesn't matter for creation path restrictions because DataInitializer roles apply) using service via controller
         OrderItemRequest itemReq = new OrderItemRequest(product.getId(), 1);
-        OrderRequest createReq = new OrderRequest(customer.getId(), List.of(itemReq));
+        OrderRequest createReq = new OrderRequest(List.of(itemReq));
         String createJson = objectMapper.writeValueAsString(createReq);
         MvcResult result = mockMvc.perform(post("/api/customer/orders")
-                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user("user").roles("CLIENTE"))
+                .with(user("user").roles("CLIENTE"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(createJson))
                 .andExpect(status().isCreated())
@@ -186,10 +203,10 @@ public class OrderControllerIntegrationTest {
     void updateOrderStatus_invalidTransition_returnsBadRequest() throws Exception {
         // Create an order then deliver it so that further transitions are invalid
         OrderItemRequest itemReq = new OrderItemRequest(product.getId(), 1);
-        OrderRequest createReq = new OrderRequest(customer.getId(), List.of(itemReq));
+        OrderRequest createReq = new OrderRequest(List.of(itemReq));
         String createJson = objectMapper.writeValueAsString(createReq);
         MvcResult result = mockMvc.perform(post("/api/customer/orders")
-                .with(org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.user("user").roles("CLIENTE"))
+                .with(user("user").roles("CLIENTE"))
                 .contentType(MediaType.APPLICATION_JSON)
                 .content(createJson))
                 .andExpect(status().isCreated())
@@ -208,5 +225,81 @@ public class OrderControllerIntegrationTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content(statusJson))
                 .andExpect(status().isBadRequest());
+    }
+
+    // --- ownership: a customer must never act on another customer's data ------
+
+    @Test
+    void createOrder_ignoresCustomerIdInBody_andUsesAuthenticatedCustomer() throws Exception {
+        String json = "{\"customerId\": " + otherCustomer.getId()
+                + ", \"items\": [{\"productId\": " + product.getId() + ", \"quantity\": 1}]}";
+
+        mockMvc.perform(post("/api/customer/orders")
+                        .with(user("user").roles("CLIENTE"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.customerId", is(customer.getId().intValue())));
+
+        assertOrderCount(otherCustomer, 0);
+    }
+
+    @Test
+    void getOrderById_ofAnotherCustomer_returnsNotFound() throws Exception {
+        Long orderId = createOrderAs("user");
+
+        mockMvc.perform(get("/api/customer/orders/{id}", orderId).with(user("other").roles("CLIENTE")))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void getOrdersByCustomer_ofAnotherCustomer_returnsForbidden() throws Exception {
+        createOrderAs("user");
+
+        mockMvc.perform(get("/api/customer/orders/customer/{customerId}", customer.getId())
+                        .with(user("other").roles("CLIENTE")))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void createPaymentIntent_forAnotherCustomersOrder_returnsNotFound() throws Exception {
+        Long orderId = createOrderAs("user");
+
+        mockMvc.perform(post("/api/payment/create-intent")
+                        .with(user("other").roles("CLIENTE"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"orderId\": " + orderId + "}"))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    void admin_canReadAnyCustomersOrder() throws Exception {
+        Long orderId = createOrderAs("user");
+
+        mockMvc.perform(get("/api/customer/orders/{id}", orderId).with(user("admin").roles("ADMIN")))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.customerId", is(customer.getId().intValue())));
+    }
+
+    private Long createOrderAs(String login) throws Exception {
+        String json = objectMapper.writeValueAsString(
+                new OrderRequest(List.of(new OrderItemRequest(product.getId(), 1))));
+        MvcResult result = mockMvc.perform(post("/api/customer/orders")
+                        .with(user(login).roles("CLIENTE"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json))
+                .andExpect(status().isCreated())
+                .andReturn();
+        return objectMapper.readTree(result.getResponse().getContentAsString()).get("id").asLong();
+    }
+
+    private void assertOrderCount(Customer owner, int expected) {
+        org.assertj.core.api.Assertions.assertThat(orderRepository.findByCustomer(owner)).hasSize(expected);
+    }
+
+    private void linkLogin(String username, Customer owner) {
+        User login = new User(username, "not-used", username + "@login.example.com");
+        login.setCustomer(owner);
+        userRepository.save(login);
     }
 }

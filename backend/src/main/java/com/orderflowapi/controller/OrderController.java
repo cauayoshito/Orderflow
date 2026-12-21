@@ -2,11 +2,14 @@ package com.orderflowapi.controller;
 
 import com.orderflowapi.dto.*;
 import com.orderflowapi.entity.OrderStatus;
+import com.orderflowapi.security.CurrentUser;
 import com.orderflowapi.service.OrderService;
 import jakarta.validation.Valid;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.server.ResponseStatusException;
 
 import java.util.List;
 
@@ -16,53 +19,66 @@ import java.util.List;
  * administrators (to view and update the status of any order).  Access to
  * these endpoints is restricted by path patterns configured in
  * {@link com.orderflowapi.security.SecurityConfig}.
+ *
+ * <p>Customer endpoints are scoped to the authenticated user's customer
+ * profile ({@link CurrentUser}); ids sent by the client never decide whose
+ * data is read or written.  ADMIN can read any order.</p>
  */
 @RestController
 @RequestMapping("/api")
 public class OrderController {
 
     private final OrderService orderService;
+    private final CurrentUser currentUser;
 
-    public OrderController(OrderService orderService) {
+    public OrderController(OrderService orderService, CurrentUser currentUser) {
         this.orderService = orderService;
+        this.currentUser = currentUser;
     }
 
     /**
-     * Place a new order.  Accessible to clients with CLIENTE or ADMIN roles.
+     * Place a new order for the authenticated user's customer profile.
      *
-     * @param request order details including customer id and items
+     * @param request items to order (any customer id in the body is ignored)
      * @return the created order
      */
     @PostMapping("/customer/orders")
-    public ResponseEntity<OrderResponse> createOrder(@Valid @RequestBody OrderRequest request) {
-        OrderResponse created = orderService.createOrder(request);
+    public ResponseEntity<OrderResponse> createOrder(@Valid @RequestBody OrderRequest request,
+                                                     Authentication authentication) {
+        Long customerId = currentUser.requireCustomerId(authentication);
+        OrderResponse created = orderService.createOrder(customerId, request);
         return new ResponseEntity<>(created, HttpStatus.CREATED);
     }
 
     /**
-     * Retrieve a single order by id.  Accessible to clients with CLIENTE or
-     * ADMIN roles.
+     * Retrieve a single order by id.  A customer only sees their own orders
+     * (404 otherwise); ADMIN sees any order.
      *
      * @param id order identifier
      * @return the order
      */
     @GetMapping("/customer/orders/{id}")
-    public ResponseEntity<OrderResponse> getOrderById(@PathVariable Long id) {
-        OrderResponse order = orderService.getOrderById(id);
+    public ResponseEntity<OrderResponse> getOrderById(@PathVariable Long id, Authentication authentication) {
+        OrderResponse order = currentUser.isAdmin(authentication)
+                ? orderService.getOrderById(id)
+                : orderService.getOrderForCustomer(id, currentUser.requireCustomerId(authentication));
         return ResponseEntity.ok(order);
     }
 
     /**
-     * Retrieve all orders for a given customer.  Accessible to clients with
-     * CLIENTE or ADMIN roles.  Administrators can pass any customer id,
-     * whereas customers should pass their own customer id to view their
-     * history.
+     * Retrieve all orders for a given customer.  ADMIN can pass any customer
+     * id; a customer may only pass their own (403 otherwise).
      *
      * @param customerId the customer identifier
      * @return list of orders for the customer
      */
     @GetMapping("/customer/orders/customer/{customerId}")
-    public ResponseEntity<List<OrderResponse>> getOrdersByCustomer(@PathVariable Long customerId) {
+    public ResponseEntity<List<OrderResponse>> getOrdersByCustomer(@PathVariable Long customerId,
+                                                                   Authentication authentication) {
+        if (!currentUser.isAdmin(authentication)
+                && !customerId.equals(currentUser.requireCustomerId(authentication))) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Cannot list another customer's orders");
+        }
         List<OrderResponse> orders = orderService.getOrdersByCustomerId(customerId);
         return ResponseEntity.ok(orders);
     }

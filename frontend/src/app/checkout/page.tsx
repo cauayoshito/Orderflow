@@ -68,7 +68,6 @@ export default function CheckoutPage() {
     setError(null);
     try {
       const order = await api.createOrder(
-        user.customerId,
         lines.map((l) => ({ productId: l.product.id, quantity: l.quantity })),
       );
       clear();

@@ -5,6 +5,8 @@ import com.orderflowapi.dto.CreatePaymentIntentRequest;
 import com.orderflowapi.dto.CreatePaymentIntentResponse;
 import com.orderflowapi.entity.OrderStatus;
 import com.orderflowapi.exception.ResourceNotFoundException;
+import com.orderflowapi.security.CurrentUser;
+import com.orderflowapi.service.OrderService;
 import com.orderflowapi.service.PaymentService;
 import com.orderflowapi.service.StripeWebhookService;
 import com.stripe.exception.SignatureVerificationException;
@@ -17,6 +19,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.core.Authentication;
 import org.springframework.web.bind.annotation.*;
 
 import java.util.Optional;
@@ -42,17 +45,31 @@ public class PaymentController {
     private final PaymentService paymentService;
     private final StripeWebhookService webhookService;
     private final StripeProperties stripeProperties;
+    private final OrderService orderService;
+    private final CurrentUser currentUser;
 
     public PaymentController(PaymentService paymentService, StripeWebhookService webhookService,
-                            StripeProperties stripeProperties) {
+                            StripeProperties stripeProperties, OrderService orderService,
+                            CurrentUser currentUser) {
         this.paymentService = paymentService;
         this.webhookService = webhookService;
         this.stripeProperties = stripeProperties;
+        this.orderService = orderService;
+        this.currentUser = currentUser;
     }
 
+    /**
+     * Creates a PaymentIntent for an order of the authenticated customer.
+     * Another customer's order is reported as not found (404); ADMIN may pay
+     * for any order.
+     */
     @PostMapping("/create-intent")
     public ResponseEntity<CreatePaymentIntentResponse> createIntent(
-            @Valid @RequestBody CreatePaymentIntentRequest request) {
+            @Valid @RequestBody CreatePaymentIntentRequest request, Authentication authentication) {
+        if (!currentUser.isAdmin(authentication)) {
+            // Throws ResourceNotFoundException (404) unless the order is the caller's.
+            orderService.getOrderForCustomer(request.getOrderId(), currentUser.requireCustomerId(authentication));
+        }
         return ResponseEntity.ok(paymentService.createPaymentIntent(request.getOrderId()));
     }
 

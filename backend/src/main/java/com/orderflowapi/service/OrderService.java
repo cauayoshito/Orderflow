@@ -95,25 +95,38 @@ public class OrderService {
     }
 
     /**
-     * Create a new order from the given request.  It validates that the
-     * customer exists and that each referenced product exists, then
+     * Retrieve an order only if it belongs to the given customer.  Orders of
+     * other customers are reported as not found, so their existence is not
+     * revealed.
+     */
+    public OrderResponse getOrderForCustomer(Long id, Long customerId) {
+        Order order = orderRepository.findByIdAndCustomerId(id, customerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found with id " + id));
+        return toOrderResponse(order);
+    }
+
+    /**
+     * Create a new order for the given customer.  The customer id comes from
+     * the authenticated user, never from the request body.  It validates that
+     * the customer exists and that each referenced product exists, then
      * constructs an Order entity with associated OrderItem entities.  The
      * price of each item is captured from the product at the time of
      * ordering to guard against future price changes.
      *
-     * @param request the order creation request
+     * @param customerId customer placing the order (from the authenticated user)
+     * @param request    the order creation request
      * @return the created order response
      */
     @Transactional
-    public OrderResponse createOrder(OrderRequest request) {
+    public OrderResponse createOrder(Long customerId, OrderRequest request) {
         // Validate at least one item
         if (request.getItems() == null || request.getItems().isEmpty()) {
             throw new IllegalArgumentException("An order must contain at least one item");
         }
 
         // Fetch the customer
-        Customer customer = customerRepository.findById(request.getCustomerId())
-                .orElseThrow(() -> new ResourceNotFoundException("Customer not found with id " + request.getCustomerId()));
+        Customer customer = customerRepository.findById(customerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Customer not found with id " + customerId));
 
         Order order = new Order(customer);
 

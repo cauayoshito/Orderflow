@@ -30,6 +30,9 @@ public interface OrderRepository extends JpaRepository<Order, Long> {
 
     long countByStatus(OrderStatus status);
 
+    /** An order only if it belongs to the given customer (ownership check). */
+    Optional<Order> findByIdAndCustomerId(Long id, Long customerId);
+
     /** Loads an order with a row lock (SELECT ... FOR UPDATE) for payment webhook updates. */
     @Lock(LockModeType.PESSIMISTIC_WRITE)
     @Query("select o from Order o where o.id = :id")
