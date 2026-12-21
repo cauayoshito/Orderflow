@@ -11,6 +11,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.util.ArrayList;
@@ -47,14 +49,29 @@ public class OrderService {
     /**
      * Broadcast an order's current status to subscribers of
      * {@code /topic/orders/{orderId}}.  No-op if messaging is unavailable.
+     *
+     * <p>Inside a transaction the message is sent only after the commit, so a
+     * client never sees a status that is later rolled back (for example when a
+     * duplicate webhook delivery loses the race on the unique constraint).
+     * Outside a transaction it is sent immediately.</p>
      */
     private void publishStatus(Long orderId, OrderStatus status) {
         if (messagingTemplate == null) {
             return;
         }
-        messagingTemplate.convertAndSend(
+        Runnable send = () -> messagingTemplate.convertAndSend(
                 "/topic/orders/" + orderId,
                 new OrderStatusEvent(orderId, status.name(), Instant.now()));
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    send.run();
+                }
+            });
+        } else {
+            send.run();
+        }
     }
 
     /**
