@@ -43,7 +43,7 @@ O que este projeto demonstra na prática:
 | **API REST bem estruturada** | Camadas claras (controller → service → repository), DTOs dedicados, validação com Bean Validation e tratamento global de erros (`GlobalExceptionHandler`) |
 | **Segurança** | Spring Security com **JWT + refresh token**, roles (`ADMIN`/`CUSTOMER`), filtro de autenticação customizado e CORS configurável |
 | **Pagamentos (Stripe, modo de teste)** | Fluxo **PaymentIntent + Stripe Elements**, com **webhook assinado e idempotente** (id do evento gravado com restrição única na mesma transação da mudança de status) que atualiza o pedido para `PAID`/`PAYMENT_FAILED`, sem rebaixar um pedido já pago |
-| **Tempo real** | WebSocket **STOMP/SockJS** com broker de tópicos (`/topic/orders/{id}`); hook React `useOrderStatus` com reconexão automática |
+| **Tempo real** | WebSocket **STOMP/SockJS** com broker de tópicos (`/topic/orders/{id}`), autenticado por JWT no CONNECT e restrito ao dono do pedido; hook React `useOrderStatus` com reconexão automática |
 | **IA proprietária** | **OrderFlow Intelligence** — microsserviço Python/FastAPI que analisa os dados do próprio negócio (regras + estatística, **sem API externa**): produtos mais vendidos, ticket médio, detecção de queda de vendas, produtos sem giro, sugestão de reposição, horários de pico, clientes recorrentes e geração de descrição de produto. O backend faz proxy via `RestClient` |
 | **Regras de negócio** | Máquina de estados de pedido com transições válidas, controle de estoque na criação do pedido e dashboard de métricas agregadas |
 | **Testes automatizados** | Backend: testes unitários e de integração (MockMvc + H2) de pedidos, produtos, cupons, leads, pagamentos (incluindo idempotência do webhook) e configuração de WebSocket. Engine de IA: testes com pytest. Tudo roda no CI (GitHub Actions) |
@@ -222,6 +222,7 @@ Use o cartão de teste `4242 4242 4242 4242`, qualquer data futura, CVC e CEP.
 ## ⚡ Tempo real — como funciona
 
 - O backend expõe um endpoint WebSocket em `/ws` (com fallback SockJS) e um broker in-memory que publica em `/topic/orders/{id}`.
+- A conexão exige o JWT no frame CONNECT do STOMP (`Authorization: Bearer ...`). Um cliente só pode assinar o tópico dos próprios pedidos (o admin, qualquer um), e ninguém pode publicar direto em `/topic`.
 - Sempre que o status muda (admin altera o status, ou o webhook do Stripe marca como `PAID`/`PAYMENT_FAILED`), o `OrderService` publica um `OrderStatusEvent` no tópico do pedido.
 - No frontend, o hook `useOrderStatus(orderId)` assina o tópico e atualiza a UI instantaneamente, com reconexão automática (backoff de 3s).
 

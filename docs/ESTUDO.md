@@ -44,10 +44,11 @@ Como ficou:
 | `GET /api/customer/orders/{id}` | Busca com `findByIdAndCustomerId`; pedido de outro cliente → `404`, para não revelar que existe. `ADMIN` vê todos. |
 | `GET /api/customer/orders/customer/{customerId}` | Só o próprio `customerId` (`403` caso contrário). `ADMIN` vê todos. |
 | `POST /api/payment/create-intent` | Confere se o pedido é do usuário antes de chamar o Stripe (`404` caso contrário). |
+| WebSocket `/topic/orders/{id}` | JWT no CONNECT; SUBSCRIBE e SEND só para pedidos do próprio cliente (ou `ADMIN`). |
 
 Os testes em `OrderControllerIntegrationTest` e `PaymentControllerTest` simulam um cliente tentando agir por outro em cada um desses casos.
 
-Limite conhecido: o tópico de WebSocket `/topic/orders/{id}` é público, então quem souber o id de um pedido consegue acompanhar o status dele. Corrigir isso exige autenticar o CONNECT do STOMP e checar a assinatura, o que fica para depois.
+O WebSocket segue a mesma regra. O handshake em `/ws` é público, porque o navegador não consegue mandar header nele, mas o `StompAuthChannelInterceptor` exige `Authorization: Bearer <jwt>` no frame CONNECT do STOMP. Depois disso, ele só deixa um cliente assinar `/topic/orders/{id}` (SUBSCRIBE) ou pedir o status em `/app/orders/track/{id}` (SEND) se o pedido for dele; `ADMIN` acompanha qualquer pedido. Mandar direto para `/topic/**` é bloqueado, para ninguém injetar um status falso para os outros inscritos. `WebSocketJwtSecurityTest` testa isso com um cliente STOMP real.
 
 ## 4. Perguntas de entrevista
 
@@ -69,6 +70,6 @@ Limite conhecido: o tópico de WebSocket `/topic/orders/{id}` é público, entã
 4. **Fora de ordem.** O pedido é lido com lock de linha e uma regra de negócio impede que um evento de pagamento tire o pedido de um estado já pago (`PAID` ou posterior) ou cancelado. Pagamento aprovado em pedido cancelado gera um aviso de reembolso manual. O id de cada evento também é registrado.
 5. **200 para duplicata.** O evento já foi tratado com sucesso. Responder erro faria o Stripe tentar de novo várias vezes sem motivo.
 6. **Estoque.** `OrderService.createOrder` roda em uma transação: confere a quantidade disponível, subtrai e salva junto com o pedido. Se faltar estoque, lança exceção e nada é gravado. (Limite conhecido: não há lock otimista no produto, então dois pedidos simultâneos ainda podem disputar a mesma unidade.)
-7. **Tempo real.** WebSocket com STOMP/SockJS. O backend publica em `/topic/orders/{id}` quando o status muda (admin ou webhook) e o hook `useOrderStatus` assina o tópico, com reconexão a cada 3 s.
-8. **Melhorias.** (a) Autenticar o WebSocket, já que hoje qualquer um que saiba o id de um pedido acompanha o status dele; (b) versionar o banco com Flyway em vez de `ddl-auto: update`; (c) lock otimista (`@Version`) no estoque.
+7. **Tempo real.** WebSocket com STOMP/SockJS. O backend publica em `/topic/orders/{id}` quando o status muda (admin ou webhook) e o hook `useOrderStatus` assina o tópico mandando o JWT no CONNECT do STOMP (o servidor recusa conexão sem token e assinatura de pedido alheio), com reconexão a cada 3 s.
+8. **Melhorias.** (a) Versionar o banco com Flyway em vez de `ddl-auto: update`; (b) lock otimista (`@Version`) no estoque; (c) trocar o broker em memória por um broker externo (RabbitMQ/ActiveMQ) para rodar mais de uma instância do backend.
 9. **Dono do pedido.** Não. O id do cliente nunca vem do navegador: o backend pega o usuário do JWT e usa o perfil de cliente ligado a ele. As leituras filtram pelo dono no banco (`findByIdAndCustomerId`) e respondem `404` para pedido alheio, para não confirmar que ele existe. Isso é autorização por objeto (falha conhecida como IDOR/BOLA); autenticação sozinha não resolve. Há testes de integração em que um cliente tenta ler, listar e pagar pedidos de outro.
