@@ -69,17 +69,17 @@ Lista de produtos. Cada item: `{ id, name, description, price, stockQuantity }`.
 Detalhe de um produto.
 
 ### POST `/api/customer/orders`
-Cria um pedido (valida e decrementa estoque).
+Cria um pedido para o cliente do usuário autenticado (valida e decrementa estoque). O cliente vem do JWT; um `customerId` enviado no corpo é ignorado.
 ```json
-{ "customerId": 1, "items": [ { "productId": 5, "quantity": 2 } ] }
+{ "items": [ { "productId": 5, "quantity": 2 } ] }
 ```
-→ `201 Created` com o `OrderResponse`.
+→ `201 Created` com o `OrderResponse`. Conta sem perfil de cliente → `403`.
 
 ### GET `/api/customer/orders/{id}`
-Detalhe de um pedido.
+Detalhe de um pedido. Um cliente só vê os próprios pedidos (`404` para pedido de outro cliente); `ADMIN` vê qualquer um.
 
 ### GET `/api/customer/orders/customer/{customerId}`
-Pedidos de um cliente.
+Pedidos de um cliente. Um cliente só pode passar o próprio `customerId` (`403` caso contrário); `ADMIN` pode passar qualquer um.
 
 `OrderResponse`:
 ```json
@@ -96,7 +96,7 @@ Pedidos de um cliente.
 ## Pagamentos (Stripe)
 
 ### POST `/api/payment/create-intent` (autenticado)
-Cria um PaymentIntent para um pedido existente.
+Cria um PaymentIntent para um pedido do usuário autenticado (`404` se o pedido for de outro cliente; `ADMIN` pode usar qualquer pedido).
 ```json
 { "orderId": 10 }
 ```

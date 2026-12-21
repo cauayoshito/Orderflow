@@ -6,13 +6,19 @@ import com.orderflowapi.exception.ResourceNotFoundException;
 import com.orderflowapi.repository.CustomerRepository;
 import com.orderflowapi.repository.OrderRepository;
 import com.orderflowapi.repository.ProductRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -22,6 +28,8 @@ import java.util.stream.Collectors;
  */
 @Service
 public class OrderService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
     private final OrderRepository orderRepository;
     private final CustomerRepository customerRepository;
@@ -41,14 +49,29 @@ public class OrderService {
     /**
      * Broadcast an order's current status to subscribers of
      * {@code /topic/orders/{orderId}}.  No-op if messaging is unavailable.
+     *
+     * <p>Inside a transaction the message is sent only after the commit, so a
+     * client never sees a status that is later rolled back (for example when a
+     * duplicate webhook delivery loses the race on the unique constraint).
+     * Outside a transaction it is sent immediately.</p>
      */
     private void publishStatus(Long orderId, OrderStatus status) {
         if (messagingTemplate == null) {
             return;
         }
-        messagingTemplate.convertAndSend(
+        Runnable send = () -> messagingTemplate.convertAndSend(
                 "/topic/orders/" + orderId,
                 new OrderStatusEvent(orderId, status.name(), Instant.now()));
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    send.run();
+                }
+            });
+        } else {
+            send.run();
+        }
     }
 
     /**
@@ -89,25 +112,38 @@ public class OrderService {
     }
 
     /**
-     * Create a new order from the given request.  It validates that the
-     * customer exists and that each referenced product exists, then
+     * Retrieve an order only if it belongs to the given customer.  Orders of
+     * other customers are reported as not found, so their existence is not
+     * revealed.
+     */
+    public OrderResponse getOrderForCustomer(Long id, Long customerId) {
+        Order order = orderRepository.findByIdAndCustomerId(id, customerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Order not found with id " + id));
+        return toOrderResponse(order);
+    }
+
+    /**
+     * Create a new order for the given customer.  The customer id comes from
+     * the authenticated user, never from the request body.  It validates that
+     * the customer exists and that each referenced product exists, then
      * constructs an Order entity with associated OrderItem entities.  The
      * price of each item is captured from the product at the time of
      * ordering to guard against future price changes.
      *
-     * @param request the order creation request
+     * @param customerId customer placing the order (from the authenticated user)
+     * @param request    the order creation request
      * @return the created order response
      */
     @Transactional
-    public OrderResponse createOrder(OrderRequest request) {
+    public OrderResponse createOrder(Long customerId, OrderRequest request) {
         // Validate at least one item
         if (request.getItems() == null || request.getItems().isEmpty()) {
             throw new IllegalArgumentException("An order must contain at least one item");
         }
 
         // Fetch the customer
-        Customer customer = customerRepository.findById(request.getCustomerId())
-                .orElseThrow(() -> new ResourceNotFoundException("Customer not found with id " + request.getCustomerId()));
+        Customer customer = customerRepository.findById(customerId)
+                .orElseThrow(() -> new ResourceNotFoundException("Customer not found with id " + customerId));
 
         Order order = new Order(customer);
 
@@ -159,17 +195,57 @@ public class OrderService {
     }
 
     /**
-     * Set an order's status directly from a payment webhook, bypassing the
-     * fulfilment transition rules (Stripe is the source of truth for PAID /
-     * PAYMENT_FAILED).  Missing orders are ignored by the caller.
+     * Statuses that mean the order has already been paid.  A payment webhook
+     * never moves an order out of one of these, so a late or out-of-order
+     * {@code payment_intent.payment_failed} cannot undo a confirmed payment.
+     */
+    private static final Set<OrderStatus> PAID_OR_LATER = EnumSet.of(
+            OrderStatus.PAID, OrderStatus.PROCESSING, OrderStatus.SHIPPED, OrderStatus.DELIVERED);
+
+    /** What a payment webhook did to an order. */
+    public enum PaymentUpdate {
+        /** The payment status was applied. */
+        APPLIED,
+        /** The order was already paid (or further along); status kept. */
+        IGNORED_ALREADY_PAID,
+        /** The order was canceled; status kept as CANCELED. */
+        IGNORED_CANCELED
+    }
+
+    /**
+     * Apply a payment status (PAID / PAYMENT_FAILED) coming from the Stripe
+     * webhook.  These bypass the fulfilment transition rules (Stripe is the
+     * source of truth for payment), with two exceptions:
+     * <ul>
+     *   <li>an order that is already paid is never changed;</li>
+     *   <li>a CANCELED order stays CANCELED.  A successful payment on it is
+     *       logged as a warning because the money was captured and has to be
+     *       refunded manually; a failed payment on it changes nothing.</li>
+     * </ul>
+     * The order row is locked so two different events for the same order
+     * cannot interleave.
      */
     @Transactional
-    public void setPaymentStatus(Long orderId, OrderStatus status) {
-        Order order = orderRepository.findById(orderId)
+    public PaymentUpdate applyPaymentStatus(Long orderId, OrderStatus status) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found with id " + orderId));
+        if (order.getStatus() == OrderStatus.CANCELED) {
+            if (status == OrderStatus.PAID) {
+                log.warn("Order {} is CANCELED but its payment succeeded; status kept as CANCELED. "
+                        + "The payment needs a manual refund.", orderId);
+            } else {
+                log.info("Order {} is CANCELED; ignoring payment status {}", orderId, status);
+            }
+            return PaymentUpdate.IGNORED_CANCELED;
+        }
+        if (PAID_OR_LATER.contains(order.getStatus())) {
+            log.info("Order {} is already {}; ignoring payment status {}", orderId, order.getStatus(), status);
+            return PaymentUpdate.IGNORED_ALREADY_PAID;
+        }
         order.setStatus(status);
         orderRepository.save(order);
         publishStatus(orderId, status);
+        return PaymentUpdate.APPLIED;
     }
 
     /**

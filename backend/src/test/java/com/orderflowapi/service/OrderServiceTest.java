@@ -74,14 +74,14 @@ public class OrderServiceTest {
     void createOrder_validRequest_createsOrder() {
         // Arrange
         OrderItemRequest itemRequest = new OrderItemRequest(product.getId(), 2);
-        OrderRequest orderRequest = new OrderRequest(customer.getId(), List.of(itemRequest));
+        OrderRequest orderRequest = new OrderRequest(List.of(itemRequest));
 
         when(customerRepository.findById(customer.getId())).thenReturn(Optional.of(customer));
         when(productRepository.findById(product.getId())).thenReturn(Optional.of(product));
         when(orderRepository.save(any(Order.class))).thenAnswer(invocation -> invocation.getArgument(0));
 
         // Act
-        OrderResponse response = orderService.createOrder(orderRequest);
+        OrderResponse response = orderService.createOrder(customer.getId(), orderRequest);
 
         // Assert
         assertNotNull(response);
@@ -104,12 +104,12 @@ public class OrderServiceTest {
         // Arrange: request more units than are in stock
         product.setStockQuantity(1);
         OrderItemRequest itemRequest = new OrderItemRequest(product.getId(), 5);
-        OrderRequest orderRequest = new OrderRequest(customer.getId(), List.of(itemRequest));
+        OrderRequest orderRequest = new OrderRequest(List.of(itemRequest));
         when(customerRepository.findById(customer.getId())).thenReturn(Optional.of(customer));
         when(productRepository.findById(product.getId())).thenReturn(Optional.of(product));
 
         // Act & Assert
-        assertThrows(IllegalArgumentException.class, () -> orderService.createOrder(orderRequest));
+        assertThrows(IllegalArgumentException.class, () -> orderService.createOrder(customer.getId(), orderRequest));
         verify(orderRepository, never()).save(any());
     }
 
@@ -117,11 +117,11 @@ public class OrderServiceTest {
     void createOrder_customerNotFound_throwsException() {
         // Arrange
         OrderItemRequest itemRequest = new OrderItemRequest(product.getId(), 1);
-        OrderRequest orderRequest = new OrderRequest(customer.getId(), List.of(itemRequest));
+        OrderRequest orderRequest = new OrderRequest(List.of(itemRequest));
         when(customerRepository.findById(customer.getId())).thenReturn(Optional.empty());
 
         // Act & Assert
-        assertThrows(ResourceNotFoundException.class, () -> orderService.createOrder(orderRequest));
+        assertThrows(ResourceNotFoundException.class, () -> orderService.createOrder(customer.getId(), orderRequest));
         verify(customerRepository).findById(customer.getId());
         verify(productRepository, never()).findById(any());
     }
@@ -130,12 +130,12 @@ public class OrderServiceTest {
     void createOrder_productNotFound_throwsException() {
         // Arrange
         OrderItemRequest itemRequest = new OrderItemRequest(product.getId(), 1);
-        OrderRequest orderRequest = new OrderRequest(customer.getId(), List.of(itemRequest));
+        OrderRequest orderRequest = new OrderRequest(List.of(itemRequest));
         when(customerRepository.findById(customer.getId())).thenReturn(Optional.of(customer));
         when(productRepository.findById(product.getId())).thenReturn(Optional.empty());
 
         // Act & Assert
-        assertThrows(ResourceNotFoundException.class, () -> orderService.createOrder(orderRequest));
+        assertThrows(ResourceNotFoundException.class, () -> orderService.createOrder(customer.getId(), orderRequest));
         verify(customerRepository).findById(customer.getId());
         verify(productRepository).findById(product.getId());
         verify(orderRepository, never()).save(any());
