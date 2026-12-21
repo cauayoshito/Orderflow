@@ -6,13 +6,17 @@ import com.orderflowapi.exception.ResourceNotFoundException;
 import com.orderflowapi.repository.CustomerRepository;
 import com.orderflowapi.repository.OrderRepository;
 import com.orderflowapi.repository.ProductRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.messaging.simp.SimpMessagingTemplate;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -22,6 +26,8 @@ import java.util.stream.Collectors;
  */
 @Service
 public class OrderService {
+
+    private static final Logger log = LoggerFactory.getLogger(OrderService.class);
 
     private final OrderRepository orderRepository;
     private final CustomerRepository customerRepository;
@@ -159,17 +165,34 @@ public class OrderService {
     }
 
     /**
-     * Set an order's status directly from a payment webhook, bypassing the
-     * fulfilment transition rules (Stripe is the source of truth for PAID /
-     * PAYMENT_FAILED).  Missing orders are ignored by the caller.
+     * Statuses that mean the order has already been paid.  A payment webhook
+     * never moves an order out of one of these, so a late or out-of-order
+     * {@code payment_intent.payment_failed} cannot undo a confirmed payment.
+     */
+    private static final Set<OrderStatus> PAID_OR_LATER = EnumSet.of(
+            OrderStatus.PAID, OrderStatus.PROCESSING, OrderStatus.SHIPPED, OrderStatus.DELIVERED);
+
+    /**
+     * Apply a payment status (PAID / PAYMENT_FAILED) coming from the Stripe
+     * webhook.  These bypass the fulfilment transition rules (Stripe is the
+     * source of truth for payment), except that an order that is already paid
+     * is never changed.  The order row is locked so two different events for
+     * the same order cannot interleave.
+     *
+     * @return {@code true} if the status was changed
      */
     @Transactional
-    public void setPaymentStatus(Long orderId, OrderStatus status) {
-        Order order = orderRepository.findById(orderId)
+    public boolean applyPaymentStatus(Long orderId, OrderStatus status) {
+        Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found with id " + orderId));
+        if (PAID_OR_LATER.contains(order.getStatus())) {
+            log.info("Order {} is already {}; ignoring payment status {}", orderId, order.getStatus(), status);
+            return false;
+        }
         order.setStatus(status);
         orderRepository.save(order);
         publishStatus(orderId, status);
+        return true;
     }
 
     /**

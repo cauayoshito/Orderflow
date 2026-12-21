@@ -5,8 +5,8 @@ import com.orderflowapi.dto.CreatePaymentIntentRequest;
 import com.orderflowapi.dto.CreatePaymentIntentResponse;
 import com.orderflowapi.entity.OrderStatus;
 import com.orderflowapi.exception.ResourceNotFoundException;
-import com.orderflowapi.service.OrderService;
 import com.orderflowapi.service.PaymentService;
+import com.orderflowapi.service.StripeWebhookService;
 import com.stripe.exception.SignatureVerificationException;
 import com.stripe.model.Event;
 import com.stripe.model.PaymentIntent;
@@ -15,6 +15,7 @@ import com.stripe.net.Webhook;
 import jakarta.validation.Valid;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
@@ -28,7 +29,8 @@ import java.util.Optional;
  *       PaymentIntent for an order and returns the client secret.</li>
  *   <li>{@code POST /api/payment/webhook} (public — see SecurityConfig): receives
  *       Stripe events with the raw body, verifies the signature and updates the
- *       order status to PAID / PAYMENT_FAILED.</li>
+ *       order status to PAID / PAYMENT_FAILED.  Idempotent: each Stripe event id
+ *       is processed at most once (see {@link StripeWebhookService}).</li>
  * </ul>
  */
 @RestController
@@ -38,13 +40,13 @@ public class PaymentController {
     private static final Logger log = LoggerFactory.getLogger(PaymentController.class);
 
     private final PaymentService paymentService;
-    private final OrderService orderService;
+    private final StripeWebhookService webhookService;
     private final StripeProperties stripeProperties;
 
-    public PaymentController(PaymentService paymentService, OrderService orderService,
+    public PaymentController(PaymentService paymentService, StripeWebhookService webhookService,
                             StripeProperties stripeProperties) {
         this.paymentService = paymentService;
-        this.orderService = orderService;
+        this.webhookService = webhookService;
         this.stripeProperties = stripeProperties;
     }
 
@@ -93,10 +95,21 @@ public class PaymentController {
             log.warn("PaymentIntent {} has no orderId metadata", intent.getId());
             return;
         }
+        Long id;
         try {
-            orderService.setPaymentStatus(Long.valueOf(orderId), status);
-            log.info("Order {} marked {}", orderId, status);
-        } catch (ResourceNotFoundException | NumberFormatException e) {
+            id = Long.valueOf(orderId);
+        } catch (NumberFormatException e) {
+            log.warn("PaymentIntent {} has invalid orderId metadata '{}'", intent.getId(), orderId);
+            return;
+        }
+        try {
+            StripeWebhookService.Result result = webhookService.process(event.getId(), event.getType(), id, status);
+            log.info("Stripe event {} for order {}: {}", event.getId(), id, result);
+        } catch (DataIntegrityViolationException e) {
+            // A concurrent delivery of the same event committed first; this
+            // transaction was rolled back, so nothing was applied twice.
+            log.info("Stripe event {} processed concurrently by another request; skipping", event.getId());
+        } catch (ResourceNotFoundException e) {
             log.warn("Could not apply payment status to order '{}': {}", orderId, e.getMessage());
         }
     }
