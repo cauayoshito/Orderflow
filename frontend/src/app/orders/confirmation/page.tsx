@@ -59,7 +59,7 @@ export default function PaymentConfirmationPage() {
             </div>
             <h1 className="text-2xl font-bold">Pagamento em processamento</h1>
             <p className="mt-2 text-slate-500">
-              Status: {status}. Acompanhe a atualização em "Meus pedidos".
+              Status: {status}. Acompanhe a atualização em &ldquo;Meus pedidos&rdquo;.
             </p>
           </>
         )}
