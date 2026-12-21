@@ -12,11 +12,14 @@ import com.stripe.Stripe;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.ActiveProfiles;
@@ -49,6 +52,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles("test")
+@ExtendWith(OutputCaptureExtension.class)
 class StripeWebhookIdempotencyTest {
 
     @Autowired
@@ -126,6 +130,33 @@ class StripeWebhookIdempotencyTest {
     }
 
     @Test
+    void succeededOnCanceledOrder_staysCanceled_andWarnsAboutManualRefund(CapturedOutput output) throws Exception {
+        cancelOrder();
+
+        sendSigned(eventPayload("evt_ok_canceled", "payment_intent.succeeded", order.getId()))
+                .andExpect(status().isOk());
+
+        assertThat(orderStatus()).isEqualTo(OrderStatus.CANCELED);
+        assertThat(processedEventRepository.count()).isEqualTo(1);
+        assertThat(output.getOut())
+                .contains("Order " + order.getId() + " is CANCELED but its payment succeeded")
+                .contains("manual refund");
+    }
+
+    @Test
+    void failedOnCanceledOrder_doesNotReopenIt(CapturedOutput output) throws Exception {
+        cancelOrder();
+
+        sendSigned(eventPayload("evt_fail_canceled", "payment_intent.payment_failed", order.getId()))
+                .andExpect(status().isOk());
+
+        assertThat(orderStatus()).isEqualTo(OrderStatus.CANCELED);
+        assertThat(processedEventRepository.count()).isEqualTo(1);
+        // No money was captured, so no refund warning for a failed payment.
+        assertThat(output.getOut()).doesNotContain("manual refund");
+    }
+
+    @Test
     void invalidSignature_returns400_andChangesNothing() throws Exception {
         String payload = eventPayload("evt_forged_1", "payment_intent.succeeded", order.getId());
 
@@ -149,6 +180,12 @@ class StripeWebhookIdempotencyTest {
     }
 
     // --- helpers -----------------------------------------------------------
+
+    private void cancelOrder() {
+        Order canceled = orderRepository.findById(order.getId()).orElseThrow();
+        canceled.setStatus(OrderStatus.CANCELED);
+        orderRepository.save(canceled);
+    }
 
     private OrderStatus orderStatus() {
         return orderRepository.findById(order.getId()).orElseThrow().getStatus();

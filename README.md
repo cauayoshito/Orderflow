@@ -206,7 +206,7 @@ As integrações externas (Stripe, Resend) são **opcionais** e degradam gracios
 2. O frontend chama `POST /api/payment/create-intent { orderId }` e recebe o `clientSecret`.
 3. O `PaymentElement` confirma o pagamento; o Stripe redireciona para `/orders/confirmation`.
 4. O Stripe envia `payment_intent.succeeded` ao webhook, que valida a assinatura e marca o pedido como `PAID`.
-5. O id do evento (`evt_...`) é gravado em `processed_stripe_events` (restrição única) na mesma transação da mudança de status. Reentregas do mesmo evento respondem 200 sem reprocessar, e um `payment_intent.payment_failed` que chegue depois não altera um pedido que já está pago.
+5. O id do evento (`evt_...`) é gravado em `processed_stripe_events` (restrição única) na mesma transação da mudança de status. Reentregas do mesmo evento respondem 200 sem reprocessar, e um `payment_intent.payment_failed` que chegue depois não altera um pedido que já está pago. Pedido `CANCELED` continua cancelado: se o pagamento dele for aprovado, o backend registra um aviso no log de que é preciso fazer o reembolso manual.
 
 > O projeto foi feito e testado apenas com chaves de **modo de teste** do Stripe; nenhum pagamento real é processado.
 

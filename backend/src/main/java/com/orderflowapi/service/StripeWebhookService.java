@@ -29,6 +29,8 @@ public class StripeWebhookService {
         APPLIED,
         /** Event recorded, but the order was already paid so its status was kept. */
         IGNORED_ALREADY_PAID,
+        /** Event recorded, but the order was canceled so it stays CANCELED. */
+        IGNORED_CANCELED,
         /** Event id seen before; nothing done. */
         DUPLICATE
     }
@@ -56,7 +58,10 @@ public class StripeWebhookService {
         }
         // Flush now so a concurrent duplicate fails here, before the order is touched.
         processedEventRepository.saveAndFlush(new ProcessedStripeEvent(eventId, eventType));
-        boolean changed = orderService.applyPaymentStatus(orderId, status);
-        return changed ? Result.APPLIED : Result.IGNORED_ALREADY_PAID;
+        return switch (orderService.applyPaymentStatus(orderId, status)) {
+            case APPLIED -> Result.APPLIED;
+            case IGNORED_ALREADY_PAID -> Result.IGNORED_ALREADY_PAID;
+            case IGNORED_CANCELED -> Result.IGNORED_CANCELED;
+        };
     }
 }

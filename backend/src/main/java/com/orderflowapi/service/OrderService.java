@@ -185,27 +185,50 @@ public class OrderService {
     private static final Set<OrderStatus> PAID_OR_LATER = EnumSet.of(
             OrderStatus.PAID, OrderStatus.PROCESSING, OrderStatus.SHIPPED, OrderStatus.DELIVERED);
 
+    /** What a payment webhook did to an order. */
+    public enum PaymentUpdate {
+        /** The payment status was applied. */
+        APPLIED,
+        /** The order was already paid (or further along); status kept. */
+        IGNORED_ALREADY_PAID,
+        /** The order was canceled; status kept as CANCELED. */
+        IGNORED_CANCELED
+    }
+
     /**
      * Apply a payment status (PAID / PAYMENT_FAILED) coming from the Stripe
      * webhook.  These bypass the fulfilment transition rules (Stripe is the
-     * source of truth for payment), except that an order that is already paid
-     * is never changed.  The order row is locked so two different events for
-     * the same order cannot interleave.
-     *
-     * @return {@code true} if the status was changed
+     * source of truth for payment), with two exceptions:
+     * <ul>
+     *   <li>an order that is already paid is never changed;</li>
+     *   <li>a CANCELED order stays CANCELED.  A successful payment on it is
+     *       logged as a warning because the money was captured and has to be
+     *       refunded manually; a failed payment on it changes nothing.</li>
+     * </ul>
+     * The order row is locked so two different events for the same order
+     * cannot interleave.
      */
     @Transactional
-    public boolean applyPaymentStatus(Long orderId, OrderStatus status) {
+    public PaymentUpdate applyPaymentStatus(Long orderId, OrderStatus status) {
         Order order = orderRepository.findByIdForUpdate(orderId)
                 .orElseThrow(() -> new ResourceNotFoundException("Order not found with id " + orderId));
+        if (order.getStatus() == OrderStatus.CANCELED) {
+            if (status == OrderStatus.PAID) {
+                log.warn("Order {} is CANCELED but its payment succeeded; status kept as CANCELED. "
+                        + "The payment needs a manual refund.", orderId);
+            } else {
+                log.info("Order {} is CANCELED; ignoring payment status {}", orderId, status);
+            }
+            return PaymentUpdate.IGNORED_CANCELED;
+        }
         if (PAID_OR_LATER.contains(order.getStatus())) {
             log.info("Order {} is already {}; ignoring payment status {}", orderId, order.getStatus(), status);
-            return false;
+            return PaymentUpdate.IGNORED_ALREADY_PAID;
         }
         order.setStatus(status);
         orderRepository.save(order);
         publishStatus(orderId, status);
-        return true;
+        return PaymentUpdate.APPLIED;
     }
 
     /**
