@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { Client } from "@stomp/stompjs";
+import { getToken } from "@/lib/api";
 
 export interface OrderStatusState {
   status: string | null;
@@ -23,6 +24,8 @@ function resolveWsUrl(): string {
 
 /**
  * Subscribes to live status updates for an order over STOMP/SockJS.
+ * The JWT goes in the STOMP CONNECT frame (the backend rejects connections
+ * without it and only lets a customer follow their own orders).
  * Auto-reconnects with a 3s backoff and cleans up on unmount.
  */
 export function useOrderStatus(orderId: number): OrderStatusState {
@@ -32,6 +35,8 @@ export function useOrderStatus(orderId: number): OrderStatusState {
 
   useEffect(() => {
     if (typeof window === "undefined" || !orderId) return;
+    // Not logged in: the backend would refuse the connection anyway.
+    if (!getToken()) return;
 
     let active = true;
     let client: Client | undefined;
@@ -47,6 +52,11 @@ export function useOrderStatus(orderId: number): OrderStatusState {
       client = new StompClient({
         webSocketFactory: () => new SockJS(httpUrl),
         reconnectDelay: 3000, // auto-reconnect backoff
+        // Read the token on every (re)connect so a refreshed token is used.
+        beforeConnect: () => {
+          const token = getToken();
+          if (client) client.connectHeaders = token ? { Authorization: `Bearer ${token}` } : {};
+        },
         onConnect: () => {
           if (!active) return;
           setConnected(true);

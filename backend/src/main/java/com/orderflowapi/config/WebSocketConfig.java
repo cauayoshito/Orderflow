@@ -1,7 +1,9 @@
 package com.orderflowapi.config;
 
+import com.orderflowapi.security.StompAuthChannelInterceptor;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Configuration;
+import org.springframework.messaging.simp.config.ChannelRegistration;
 import org.springframework.messaging.simp.config.MessageBrokerRegistry;
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
@@ -21,6 +23,10 @@ import java.util.Arrays;
  * </ul>
  *
  * Allowed browser origins are read from {@code websocket.allowed-origin}.
+ *
+ * <p>Every inbound STOMP frame goes through {@link StompAuthChannelInterceptor}:
+ * CONNECT needs a valid JWT, and a client may only subscribe to (or ask for)
+ * the status of its own orders; ADMIN may follow any order.</p>
  */
 @Configuration
 @EnableWebSocketMessageBroker
@@ -28,6 +34,17 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     @Value("${websocket.allowed-origin:http://localhost:3000}")
     private String allowedOrigin;
+
+    private final StompAuthChannelInterceptor stompAuthChannelInterceptor;
+
+    public WebSocketConfig(StompAuthChannelInterceptor stompAuthChannelInterceptor) {
+        this.stompAuthChannelInterceptor = stompAuthChannelInterceptor;
+    }
+
+    @Override
+    public void configureClientInboundChannel(ChannelRegistration registration) {
+        registration.interceptors(stompAuthChannelInterceptor);
+    }
 
     @Override
     public void registerStompEndpoints(StompEndpointRegistry registry) {

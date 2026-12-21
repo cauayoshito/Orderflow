@@ -72,8 +72,10 @@ public class SecurityConfig {
                     // Stripe webhook is called by Stripe (no JWT); the request
                     // is authenticated instead by its signature in the controller
                     .requestMatchers("/api/payment/webhook").permitAll()
-                    // WebSocket handshake (SockJS) and STOMP destinations
-                    .requestMatchers("/ws/**", "/topic/**").permitAll()
+                    // WebSocket handshake (SockJS). Browsers cannot send an
+                    // Authorization header here; the JWT is checked on the STOMP
+                    // CONNECT frame instead (StompAuthChannelInterceptor).
+                    .requestMatchers("/ws/**").permitAll()
                     // admin endpoints require ADMIN role
                     .requestMatchers("/api/admin/**").hasRole("ADMIN")
                     // customer endpoints require CLIENTE or ADMIN
